@@ -6,16 +6,20 @@
 //
 
 import SwiftUI
-import CoreData
 
 @main
 struct hookApp: App {
-    let persistenceController = PersistenceController.shared
-
+    @State private var showSplash = true
+    
     var body: some Scene {
         WindowGroup {
-            ContentView()
-                .environment(\.managedObjectContext, persistenceController.container.viewContext)
+            ZStack {
+                if showSplash {
+                    SplashScreenView(showSplash: $showSplash)
+                } else {
+                    ContentView()
+                }
+            }
         }
     }
 }

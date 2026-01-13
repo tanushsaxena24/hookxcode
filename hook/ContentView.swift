@@ -1,86 +1,1036 @@
-//
-//  ContentView.swift
-//  hook
-//
-//  Created by Tanush Saxena on 1/9/26.
-//
-
 import SwiftUI
-import CoreData
 
 struct ContentView: View {
-    @Environment(\.managedObjectContext) private var viewContext
-
-    @FetchRequest(
-        sortDescriptors: [NSSortDescriptor(keyPath: \Item.timestamp, ascending: true)],
-        animation: .default)
-    private var items: FetchedResults<Item>
+    @StateObject private var model = AppModel(seed: false)
+    @State private var selectedTab = 0
 
     var body: some View {
-        NavigationView {
-            List {
-                ForEach(items) { item in
-                    NavigationLink {
-                        Text("Item at \(item.timestamp!, formatter: itemFormatter)")
-                    } label: {
-                        Text(item.timestamp!, formatter: itemFormatter)
-                    }
+        TabView(selection: $selectedTab) {
+            GamesHomeView()
+                .environmentObject(model)
+                .tabItem {
+                    Label("Games", systemImage: "house.fill")
                 }
-                .onDelete(perform: deleteItems)
-            }
-            .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    EditButton()
+                .tag(0)
+
+            HostGameView()
+                .environmentObject(model)
+                .tabItem {
+                    Label("Host", systemImage: "plus.circle.fill")
                 }
-                ToolbarItem {
-                    Button(action: addItem) {
-                        Label("Add Item", systemImage: "plus")
-                    }
+                .tag(1)
+
+            ProfileView()
+                .environmentObject(model)
+                .tabItem {
+                    Label("Profile", systemImage: "person.circle")
                 }
-            }
-            Text("Select an item")
+                .tag(2)
         }
+        .tint(.hookAccent)
     }
+}
 
-    private func addItem() {
-        withAnimation {
-            let newItem = Item(context: viewContext)
-            newItem.timestamp = Date()
-
-            do {
-                try viewContext.save()
-            } catch {
-                // Replace this implementation with code to handle the error appropriately.
-                // fatalError() causes the application to generate a crash log and terminate. You should not use this function in a shipping application, although it may be useful during development.
-                let nsError = error as NSError
-                fatalError("Unresolved error \(nsError), \(nsError.userInfo)")
+struct GamesHomeView: View {
+    @EnvironmentObject var model: AppModel
+    @State private var sportFilter: Sport? = nil
+    @State private var skillFilter: SkillBand? = nil
+    @State private var onCampusOnly = false
+    @State private var timeFilter: TimeWindow = .today
+    @State private var showFilters = false
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                // Header with logo
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(alignment: .center) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Games Near You")
+                                .font(.montserratBold(size: 34))
+                                .foregroundColor(.white)
+                            
+                            Text("Find your next pickup game")
+                                .font(.montserrat(size: 15))
+                                .foregroundColor(.white.opacity(0.8))
+                        }
+                        
+                        Spacer()
+                        
+                        // Anchor logo aligned to the right
+                        Image("1")
+                            .resizable()
+                            .scaledToFit()
+                            .frame(height: 50)
+                    }
+                    .padding(.horizontal)
+                    .padding(.top, 8)
+                    .padding(.bottom, 12)
+                }
+                .background(Color.hookPrimary)
+                
+                // Time Filter Pills
+                TimeFilterPillsView(selectedTime: $timeFilter, onFiltersTap: {
+                    showFilters = true
+                })
+                    .padding(.vertical, 12)
+                    .background(Color.hookPrimary)
+                
+                // Game List
+                // Game List
+                if model.filteredGames(sport: sportFilter, skill: skillFilter, onCampusOnly: onCampusOnly, timeWindow: timeFilter).isEmpty {
+                    EmptyStateView()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(Color.hookPrimary)
+                } else {
+                    ScrollView {
+                        LazyVStack(spacing: 16) {
+                            ForEach(model.filteredGames(sport: sportFilter, skill: skillFilter, onCampusOnly: onCampusOnly, timeWindow: timeFilter)) { game in
+                                NavigationLink {
+                                    GameDetailView(game: game)
+                                } label: {
+                                    GameCard(game: game, currentUser: model.currentUser, joinAction: {
+                                        model.join(gameID: game.id)
+                                    }, leaveAction: {
+                                        model.leave(gameID: game.id)
+                                    })
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.horizontal)
+                        .padding(.top, 8)
+                    }
+                    .background(Color.hookPrimary)
+                }
             }
-        }
-    }
-
-    private func deleteItems(offsets: IndexSet) {
-        withAnimation {
-            offsets.map { items[$0] }.forEach(viewContext.delete)
-
-            do {
-                try viewContext.save()
-            } catch {
-                // Replace this implementation with code to handle the error appropriately.
-                // fatalError() causes the application to generate a crash log and terminate. You should not use this function in a shipping application, although it may be useful during development.
-                let nsError = error as NSError
-                fatalError("Unresolved error \(nsError), \(nsError.userInfo)")
+            .background(Color.hookPrimary)
+            .navigationBarHidden(true)
+            .sheet(isPresented: $showFilters) {
+                FiltersSheetView(sport: $sportFilter, skill: $skillFilter, onCampusOnly: $onCampusOnly)
             }
         }
     }
 }
 
-private let itemFormatter: DateFormatter = {
-    let formatter = DateFormatter()
-    formatter.dateStyle = .short
-    formatter.timeStyle = .medium
-    return formatter
-}()
+struct TimeFilterPillsView: View {
+    @Binding var selectedTime: TimeWindow
+    var onFiltersTap: (() -> Void)?
+    
+    var body: some View {
+        HStack(spacing: 12) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach([TimeWindow.today, .tomorrow, .week, .weekend]) { window in
+                        Button {
+                            selectedTime = window
+                        } label: {
+                            Text(window.label)
+                                .font(.montserratMedium(size: 14))
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 8)
+                                .background(selectedTime == window ? Color.hookAccent : Color.white.opacity(0.2))
+                                .foregroundColor(selectedTime == window ? .white : .white.opacity(0.8))
+                                .cornerRadius(20)
+                        }
+                    }
+                }
+                .padding(.horizontal)
+            }
+            
+            if let onFiltersTap = onFiltersTap {
+                Button {
+                    onFiltersTap()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "line.3.horizontal.decrease")
+                        Text("Filters")
+                    }
+                    .font(.montserratMedium(size: 14))
+                    .foregroundColor(.white)
+                }
+                .padding(.trailing)
+            }
+        }
+    }
+}
+
+struct FiltersSheetView: View {
+    @Binding var sport: Sport?
+    @Binding var skill: SkillBand?
+    @Binding var onCampusOnly: Bool
+    @Environment(\.dismiss) var dismiss
+    
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Sport") {
+                    Picker("Sport", selection: Binding(
+                        get: { sport ?? .all },
+                        set: { newValue in sport = newValue == .all ? nil : newValue }
+                    )) {
+                        ForEach(Sport.allCases, id: \.self) { option in
+                            Text(option == .all ? "All" : option.rawValue.capitalized).tag(option)
+                        }
+                    }
+                }
+                
+                Section("Skill Level") {
+                    Picker("Skill", selection: Binding(
+                        get: { skill ?? .all },
+                        set: { newValue in skill = newValue == .all ? nil : newValue }
+                    )) {
+                        ForEach(SkillBand.allCases, id: \.self) { option in
+                            Text(option == .all ? "All" : option.display).tag(option)
+                        }
+                    }
+                }
+                
+                Section {
+                    Toggle("On Campus Only", isOn: $onCampusOnly)
+                }
+            }
+            .navigationTitle("Filters")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button("Done") {
+                        dismiss()
+                    }
+                }
+            }
+        }
+    }
+}
+
+struct GameCard: View {
+    let game: Game
+    let currentUser: User
+    let joinAction: () -> Void
+    let leaveAction: () -> Void
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            // Sport Icon
+            ZStack {
+                Circle()
+                    .fill(sportColor.opacity(0.15))
+                    .frame(width: 56, height: 56)
+                Image(systemName: sportIcon)
+                    .font(.title2)
+                    .foregroundColor(sportColor)
+            }
+            
+            VStack(alignment: .leading, spacing: 8) {
+                // Sport Name and Skill Badge
+                HStack {
+                    Text(game.sport.rawValue.capitalized)
+                        .font(.montserratBold(size: 18))
+                        .foregroundColor(.white)
+                    Spacer()
+                    Text(game.skillBand.display)
+                        .font(.montserratSemiBold(size: 12))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(Color.hookAccent.opacity(0.3))
+                        .foregroundColor(.white)
+                        .cornerRadius(12)
+                }
+                
+                // Game Details
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "calendar")
+                            .font(.caption)
+                            .foregroundColor(.white.opacity(0.7))
+                        Text(formatDate(game.date))
+                            .font(.montserrat(size: 14))
+                            .foregroundColor(.white.opacity(0.9))
+                    }
+                    
+                    HStack(spacing: 6) {
+                        Image(systemName: "mappin.circle")
+                            .font(.caption)
+                            .foregroundColor(.white.opacity(0.7))
+                        Text(game.location)
+                            .font(.montserrat(size: 14))
+                            .foregroundColor(.white.opacity(0.9))
+                    }
+                    
+                    HStack(spacing: 6) {
+                        Image(systemName: "person.3")
+                            .font(.caption)
+                            .foregroundColor(.white.opacity(0.7))
+                        Text("\(game.roster.count)/\(game.playerCap) players")
+                            .font(.montserrat(size: 14))
+                            .foregroundColor(.white.opacity(0.9))
+                    }
+                }
+                
+                // Action Row
+                HStack {
+                    Text("View details")
+                        .font(.montserratMedium(size: 14))
+                        .foregroundColor(.hookAccent)
+                    
+                    Spacer()
+                    
+                    if game.isUserJoined(currentUser) || game.isUserWaitlisted(currentUser) {
+                        Button {
+                            leaveAction()
+                        } label: {
+                            Text("Leave")
+                                .font(.montserratSemiBold(size: 14))
+                                .foregroundColor(.white)
+                                .padding(.horizontal, 20)
+                                .padding(.vertical, 8)
+                                .background(Color.gray)
+                                .cornerRadius(8)
+                        }
+                        .buttonStyle(.plain)
+                        .highPriorityGesture(TapGesture().onEnded {
+                            leaveAction()
+                        })
+                    }
+                }
+                .padding(.top, 4)
+            }
+        }
+        .padding()
+        .background(RoundedRectangle(cornerRadius: 16).fill(Color.hookPrimary))
+        .shadow(color: Color.black.opacity(0.2), radius: 8, x: 0, y: 2)
+    }
+    
+    private var sportColor: Color {
+        switch game.sport {
+        case .basketball: return .hookAccent
+        case .soccer: return .hookAccent
+        case .tennis: return .hookAccent
+        case .pickleball: return .hookAccent
+        case .volleyball: return .hookAccent
+        default: return .hookAccent
+        }
+    }
+    
+    private var sportIcon: String {
+        switch game.sport {
+        case .basketball: return "basketball.fill"
+        case .soccer: return "soccerball"
+        case .tennis: return "figure.tennis"
+        case .pickleball: return "figure.pickleball"
+        case .volleyball: return "figure.volleyball"
+        default: return "sportscourt"
+        }
+    }
+    
+    private func formatDate(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        if Calendar.current.isDateInToday(date) {
+            formatter.dateStyle = .none
+            formatter.timeStyle = .short
+            return "Today at \(formatter.string(from: date))"
+        } else if Calendar.current.isDateInTomorrow(date) {
+            formatter.dateStyle = .none
+            formatter.timeStyle = .short
+            return "Tomorrow at \(formatter.string(from: date))"
+        } else {
+            formatter.dateStyle = .medium
+            formatter.timeStyle = .short
+            return formatter.string(from: date)
+        }
+    }
+}
+
+struct GameDetailView: View {
+    @EnvironmentObject var model: AppModel
+    let game: Game
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                GameCard(game: game, currentUser: model.currentUser, joinAction: {
+                    model.join(gameID: game.id)
+                }, leaveAction: {
+                    model.leave(gameID: game.id)
+                })
+                .padding(.horizontal, -16)
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Roster")
+                        .font(.montserratBold(size: 18))
+                        .foregroundColor(.white)
+                    if game.roster.isEmpty {
+                        Text("No one has joined yet.")
+                            .font(.montserrat(size: 14))
+                            .foregroundColor(.white.opacity(0.7))
+                    } else {
+                        ForEach(game.roster) { player in
+                            HStack {
+                                Circle().fill(Color.hookAccent.opacity(0.3)).frame(width: 36, height: 36)
+                                    .overlay(Text(player.initials).font(.montserratBold(size: 12)).foregroundColor(.white))
+                                VStack(alignment: .leading) {
+                                    Text(player.displayName)
+                                        .font(.montserratMedium(size: 15))
+                                        .foregroundColor(.white)
+                                    Text(player.skillBand.display)
+                                        .font(.montserrat(size: 12))
+                                        .foregroundColor(.white.opacity(0.7))
+                                }
+                                Spacer()
+                            }
+                        }
+                    }
+                }
+                .padding()
+                .background(RoundedRectangle(cornerRadius: 12).fill(Color.hookAccent.opacity(0.2)))
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Waitlist")
+                        .font(.montserratBold(size: 18))
+                        .foregroundColor(.white)
+                    if game.waitlist.isEmpty {
+                        Text("No one is waiting.")
+                            .font(.montserrat(size: 14))
+                            .foregroundColor(.white.opacity(0.7))
+                    } else {
+                        ForEach(game.waitlist) { player in
+                            Text(player.displayName)
+                                .font(.montserrat(size: 15))
+                                .foregroundColor(.white)
+                        }
+                    }
+                }
+                .padding()
+                .background(RoundedRectangle(cornerRadius: 12).fill(Color.hookAccent.opacity(0.2)))
+
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Details")
+                        .font(.montserratBold(size: 18))
+                        .foregroundColor(.white)
+                    Label {
+                        Text("Hosted by \(game.host.displayName)")
+                            .foregroundColor(.white)
+                    } icon: {
+                        Image(systemName: "person.crop.circle")
+                            .foregroundColor(.hookAccent)
+                    }
+                    Label {
+                        Text(game.skillBand.display + " level")
+                            .foregroundColor(.white)
+                    } icon: {
+                        Image(systemName: "figure.run")
+                            .foregroundColor(.hookAccent)
+                    }
+                    if game.onCampus {
+                        Label {
+                            Text("On campus")
+                                .foregroundColor(.white)
+                        } icon: {
+                            Image(systemName: "building.2")
+                                .foregroundColor(.hookAccent)
+                        }
+                    }
+                    if !game.description.isEmpty {
+                        Text(game.description)
+                            .font(.montserrat(size: 14))
+                            .foregroundColor(.white.opacity(0.8))
+                    }
+                }
+                .padding()
+                .background(RoundedRectangle(cornerRadius: 12).fill(Color.hookAccent.opacity(0.2)))
+            }
+            .padding()
+        }
+        .background(Color.hookPrimary)
+        .navigationTitle(game.title)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarColorScheme(.dark, for: .navigationBar)
+    }
+}
+
+struct HostGameView: View {
+    @EnvironmentObject var model: AppModel
+    @State private var title = ""
+    @State private var sport: Sport = .basketball
+    @State private var date = Date().addingTimeInterval(3600 * 4)
+    @State private var location = "Gregory Gym"
+    @State private var skillBand: SkillBand = .casual
+    @State private var cap: Int = 10
+    @State private var onCampus = true
+    @State private var recurrenceWeeks = 0
+    @State private var description = ""
+    @State private var showConfirmation = false
+    @State private var showCustomLocation = false
+    @State private var customLocationName = ""
+    @State private var customLocationAddress = ""
+    
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                // Header matching Games tab style
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(alignment: .center) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Host a Game")
+                                .font(.montserratBold(size: 34))
+                                .foregroundColor(.white)
+                            
+                            Text("Create your next pickup game")
+                                .font(.montserrat(size: 15))
+                                .foregroundColor(.white.opacity(0.8))
+                        }
+                        
+                        Spacer()
+                        
+                        // Anchor logo aligned to the right
+                        Image("1")
+                            .resizable()
+                            .scaledToFit()
+                            .frame(height: 50)
+                    }
+                    .padding(.horizontal)
+                    .padding(.top, 8)
+                    .padding(.bottom, 12)
+                }
+                .background(Color.hookPrimary)
+                
+                ScrollView {
+                    VStack(spacing: 16) {
+                        // Basics Section
+                        // Basics Section
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text("Basics")
+                                .font(.montserratBold(size: 18))
+                                .foregroundColor(.white)
+                                .padding(.horizontal)
+                            
+                            VStack(spacing: 12) {
+                                TextField("Title", text: $title, prompt: Text("e.g., Basketball pickup").foregroundColor(.white.opacity(0.5)))
+                                    .foregroundColor(.white)
+                                    .padding()
+                                    .background(Color.white.opacity(0.1))
+                                    .cornerRadius(12)
+                                
+                                // Sport Picker
+                                Menu {
+                                    Picker("Sport", selection: $sport) {
+                                        ForEach(Sport.playable) { sport in
+                                            Text(sport.rawValue.capitalized).tag(sport)
+                                        }
+                                    }
+                                } label: {
+                                    HStack {
+                                        Text("Sport")
+                                            .foregroundColor(.white.opacity(0.7))
+                                        Spacer()
+                                        Text(sport.rawValue.capitalized)
+                                            .foregroundColor(.white)
+                                        Image(systemName: "chevron.down")
+                                            .font(.caption)
+                                            .foregroundColor(.white.opacity(0.7))
+                                    }
+                                    .padding()
+                                    .background(Color.white.opacity(0.1))
+                                    .cornerRadius(12)
+                                }
+                                
+                                // Date Picker
+                                DatePicker(
+                                    "Date & Time",
+                                    selection: $date,
+                                    in: Date()...,
+                                    displayedComponents: [.date, .hourAndMinute]
+                                )
+                                .foregroundColor(.white)
+                                .colorScheme(.dark)
+                                .padding()
+                                .background(Color.white.opacity(0.1))
+                                .cornerRadius(12)
+                                
+                                // Location Picker
+                                Menu {
+                                    Button("Gregory Gymnasium") { location = "Gregory Gymnasium" }
+                                    Button("Belmont Hall") { location = "Belmont Hall" }
+                                    Button("Recreational Sports Center (RSC)") { location = "Recreational Sports Center (RSC)" }
+                                    Button("Whittaker Fields") { location = "Whittaker Fields" }
+                                    Button("East Campus Courts") { location = "East Campus Courts" }
+                                    Button("Other") {
+                                        location = ""
+                                        showCustomLocation = true
+                                    }
+                                } label: {
+                                    HStack {
+                                        Text("Location")
+                                            .foregroundColor(.white.opacity(0.7))
+                                        Spacer()
+                                        Text(location.isEmpty ? "Select location" : location)
+                                            .foregroundColor(.white)
+                                            .lineLimit(1)
+                                        Image(systemName: "chevron.down")
+                                            .font(.caption)
+                                            .foregroundColor(.white.opacity(0.7))
+                                    }
+                                    .padding()
+                                    .background(Color.white.opacity(0.1))
+                                    .cornerRadius(12)
+                                }
+                            }
+                            .padding(.horizontal)
+                        }
+                        .padding(.top, 8)
+                        
+                        // Details Section
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text("Details")
+                                .font(.montserratBold(size: 18))
+                                .foregroundColor(.white)
+                                .padding(.horizontal)
+                            
+                            VStack(spacing: 12) {
+                                // Skill Band Picker
+                                Menu {
+                                    Picker("Skill Band", selection: $skillBand) {
+                                        ForEach(SkillBand.allCases.filter { $0 != .all }) { band in
+                                            Text(band.display).tag(band)
+                                        }
+                                    }
+                                } label: {
+                                    HStack {
+                                        Text("Skill Band")
+                                            .foregroundColor(.white.opacity(0.7))
+                                        Spacer()
+                                        Text(skillBand.display)
+                                            .foregroundColor(.white)
+                                        Image(systemName: "chevron.down")
+                                            .font(.caption)
+                                            .foregroundColor(.white.opacity(0.7))
+                                    }
+                                    .padding()
+                                    .background(Color.white.opacity(0.1))
+                                    .cornerRadius(12)
+                                }
+                                
+                                HStack {
+                                    Text("Player Cap")
+                                        .foregroundColor(.white.opacity(0.7))
+                                    Spacer()
+                                    HStack(spacing: 16) {
+                                        Button {
+                                            if cap > 4 { cap -= 1 }
+                                        } label: {
+                                            Image(systemName: "minus.circle.fill")
+                                                .foregroundColor(.hookAccent)
+                                        }
+                                        Text("\(cap)")
+                                            .font(.montserratBold(size: 18))
+                                            .foregroundColor(.white)
+                                            .frame(width: 40)
+                                        Button {
+                                            if cap < 40 { cap += 1 }
+                                        } label: {
+                                            Image(systemName: "plus.circle.fill")
+                                                .foregroundColor(.hookAccent)
+                                        }
+                                    }
+                                }
+                                .padding()
+                                .background(Color.white.opacity(0.1))
+                                .cornerRadius(12)
+                                
+                                HStack {
+                                    Text("Repeat weekly")
+                                        .foregroundColor(.white.opacity(0.7))
+                                    Spacer()
+                                    HStack(spacing: 16) {
+                                        Button {
+                                            if recurrenceWeeks > 0 { recurrenceWeeks -= 1 }
+                                        } label: {
+                                            Image(systemName: "minus.circle.fill")
+                                                .foregroundColor(.hookAccent)
+                                        }
+                                        Text("\(recurrenceWeeks)x")
+                                            .font(.montserratBold(size: 18))
+                                            .foregroundColor(.white)
+                                            .frame(width: 40)
+                                        Button {
+                                            if recurrenceWeeks < 3 { recurrenceWeeks += 1 }
+                                        } label: {
+                                            Image(systemName: "plus.circle.fill")
+                                                .foregroundColor(.hookAccent)
+                                        }
+                                    }
+                                }
+                                .padding()
+                                .background(Color.white.opacity(0.1))
+                                .cornerRadius(12)
+                                
+                                TextField("Notes (court change, etc.)", text: $description, prompt: Text("Optional notes...").foregroundColor(.white.opacity(0.5)), axis: .vertical)
+                                    .foregroundColor(.white)
+                                    .lineLimit(2...4)
+                                    .padding()
+                                    .background(Color.white.opacity(0.1))
+                                    .cornerRadius(12)
+                            }
+                            .padding(.horizontal)
+                        }
+                        
+                        // Post Button
+                        Button {
+                            let created = model.createGame(
+                                title: title.isEmpty ? "\(sport.rawValue.capitalized) pickup" : title,
+                                sport: sport,
+                                date: date,
+                                location: location,
+                                skillBand: skillBand,
+                                cap: cap,
+                                onCampus: onCampus,
+                                recurrence: recurrenceWeeks,
+                                description: description
+                            )
+                            showConfirmation = created
+                            resetForm()
+                        } label: {
+                            Text("Post Game")
+                                .font(.montserratBold(size: 16))
+                                .foregroundColor(.white)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 16)
+                                .background(Color.hookAccent)
+                                .cornerRadius(12)
+                        }
+                        .padding(.horizontal)
+                        .padding(.top, 8)
+                        .padding(.bottom, 32)
+                    }
+                }
+                .background(Color.hookPrimary)
+            }
+            .background(Color.hookPrimary)
+            .navigationBarHidden(true)
+            .alert("Game posted", isPresented: $showConfirmation) {
+                Button("OK", role: .cancel) { }
+            } message: {
+                Text("Your game is live and visible in the feed.")
+            }
+            .sheet(isPresented: $showCustomLocation) {
+                NavigationStack {
+                    Form {
+                        Section("Custom Location") {
+                            TextField("Location Name", text: $customLocationName)
+                            TextField("Address", text: $customLocationAddress)
+                        }
+                    }
+                    .navigationTitle("Add Location")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Cancel") {
+                                showCustomLocation = false
+                                customLocationName = ""
+                                customLocationAddress = ""
+                            }
+                        }
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Done") {
+                                if !customLocationName.isEmpty {
+                                    location = customLocationName
+                                }
+                                showCustomLocation = false
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    
+    private func resetForm() {
+        title = ""
+        date = Date().addingTimeInterval(3600 * 4)
+        location = ""
+        cap = 10
+        recurrenceWeeks = 0
+        description = ""
+        customLocationName = ""
+        customLocationAddress = ""
+    }
+}
+
+
+struct ProfileView: View {
+    @EnvironmentObject var model: AppModel
+    @State private var bioText: String = ""
+    @State private var availability: Availability = .weeknights
+    @State private var selectedSports: Set<Sport> = []
+    @State private var skill: SkillBand = .casual
+    @State private var showSettings = false
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 0) {
+                    // Header
+                    HStack {
+                        Image("1")
+                            .resizable()
+                            .scaledToFit()
+                            .frame(height: 40)
+                        Spacer()
+                        Button {
+                            showSettings = true
+                        } label: {
+                            Image(systemName: "gearshape")
+                                .font(.title3)
+                                .foregroundColor(.white)
+                        }
+                    }
+                    .padding(.horizontal)
+                    .padding(.top, 8)
+                    
+                    // Profile Content
+                    VStack(spacing: 24) {
+                        // Avatar and Name
+                        VStack(spacing: 12) {
+                            ZStack {
+                                Circle()
+                                    .fill(Color.hookAccent.opacity(0.15))
+                                    .frame(width: 100, height: 100)
+                                Text(model.currentUser.initials)
+                                    .font(.montserratBold(size: 36))
+                                    .foregroundColor(.hookAccent)
+                            }
+                            
+                            Text(model.currentUser.displayName)
+                                .font(.montserratBold(size: 28))
+                                .foregroundColor(.white)
+                            
+                            Text(model.currentUser.skillBand.display)
+                                .font(.montserratMedium(size: 15))
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 6)
+                                .background(Color.hookAccent.opacity(0.3))
+                                .foregroundColor(.white)
+                                .cornerRadius(16)
+                        }
+                        .padding(.top, 20)
+                        
+                        // Stats Cards
+                        HStack(spacing: 16) {
+                            StatCard(
+                                icon: "calendar",
+                                value: "\(model.currentUser.gamesPlayed)",
+                                label: "Games Played",
+                                color: .hookAccent
+                            )
+                            
+                            StatCard(
+                                icon: "trophy.fill",
+                                value: "\(model.currentUser.gamesHosted)",
+                                label: "Games Hosted",
+                                color: .orange
+                            )
+                        }
+                        .padding(.horizontal)
+                        
+                        // Sports Section
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text("Sports")
+                                .font(.montserratBold(size: 18))
+                                .foregroundColor(.white)
+                                .padding(.horizontal)
+                            
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 8) {
+                                    ForEach(model.currentUser.sports) { sport in
+                                        SportTag(sport: sport)
+                                    }
+                                }
+                                .padding(.horizontal)
+                            }
+                        }
+                        
+                        // Availability Section
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text("Availability")
+                                .font(.montserratBold(size: 18))
+                                .foregroundColor(.white)
+                                .padding(.horizontal)
+                            
+                            HStack {
+                            Text(model.currentUser.availability.label)
+                                .font(.montserratMedium(size: 15))
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 8)
+                                .background(Color.hookAccent.opacity(0.3))
+                                .foregroundColor(.white)
+                                .cornerRadius(16)
+                                Spacer()
+                            }
+                            .padding(.horizontal)
+                        }
+                    }
+                    .padding(.bottom, 32)
+                }
+            }
+            .background(Color.hookPrimary)
+            .navigationBarHidden(true)
+            .sheet(isPresented: $showSettings) {
+                ProfileSettingsView(
+                    bioText: $bioText,
+                    availability: $availability,
+                    selectedSports: $selectedSports,
+                    skill: $skill
+                )
+                .environmentObject(model)
+            }
+            .onAppear {
+                bioText = model.currentUser.bio
+                selectedSports = Set(model.currentUser.sports)
+                availability = model.currentUser.availability
+                skill = model.currentUser.skillBand
+            }
+        }
+    }
+}
+
+struct StatCard: View {
+    let icon: String
+    let value: String
+    let label: String
+    let color: Color
+    
+    var body: some View {
+        VStack(spacing: 8) {
+            Image(systemName: icon)
+                .font(.title2)
+                .foregroundColor(.hookAccent)
+            Text(value)
+                .font(.montserratBold(size: 32))
+                .foregroundColor(.white)
+            Text(label)
+                .font(.montserrat(size: 12))
+                .foregroundColor(.white.opacity(0.8))
+        }
+        .frame(maxWidth: .infinity)
+        .padding()
+        .background(RoundedRectangle(cornerRadius: 16).fill(Color.hookAccent.opacity(0.2)))
+    }
+}
+
+struct SportTag: View {
+    let sport: Sport
+    
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: sportIcon)
+                .font(.caption)
+            Text(sport.rawValue.capitalized)
+                .font(.montserratMedium(size: 14))
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(Color(.systemGray5))
+        .cornerRadius(16)
+    }
+    
+    private var sportIcon: String {
+        switch sport {
+        case .basketball: return "basketball.fill"
+        case .soccer: return "soccerball"
+        case .tennis: return "figure.tennis"
+        case .pickleball: return "figure.pickleball"
+        case .volleyball: return "figure.volleyball"
+        default: return "sportscourt"
+        }
+    }
+}
+
+struct ProfileSettingsView: View {
+    @EnvironmentObject var model: AppModel
+    @Binding var bioText: String
+    @Binding var availability: Availability
+    @Binding var selectedSports: Set<Sport>
+    @Binding var skill: SkillBand
+    @Environment(\.dismiss) var dismiss
+    
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("You") {
+                    Text(model.currentUser.displayName)
+                    Picker("Skill Band", selection: $skill) {
+                        ForEach(SkillBand.allCases.filter { $0 != .all }) { band in
+                            Text(band.display).tag(band)
+                        }
+                    }
+                    TextField("Short bio", text: $bioText, axis: .vertical)
+                        .lineLimit(2...4)
+                }
+                
+                Section("Preferences") {
+                    Picker("Availability", selection: $availability) {
+                        ForEach(Availability.allCases) { option in
+                            Text(option.label).tag(option)
+                        }
+                    }
+                    ForEach(Sport.playable) { sport in
+                        Toggle(sport.rawValue.capitalized, isOn: Binding(
+                            get: { selectedSports.contains(sport) },
+                            set: { isOn in
+                                if isOn { selectedSports.insert(sport) } else { selectedSports.remove(sport) }
+                            })
+                        )
+                    }
+                }
+                
+                Section {
+                    Button("Save Profile") {
+                        model.updateProfile(skill: skill, bio: bioText, sports: selectedSports, availability: availability)
+                        dismiss()
+                    }
+                }
+            }
+            .navigationTitle("Edit Profile")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button("Done") {
+                        dismiss()
+                    }
+                }
+            }
+        }
+    }
+}
+
+struct EmptyStateView: View {
+    var body: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "sportscourt.fill")
+                .font(.system(size: 42))
+                .foregroundColor(.white.opacity(0.6))
+            Text("No games match those filters.")
+                .font(.montserratBold(size: 18))
+                .foregroundColor(.white)
+            Text("Try expanding radius or clearing filters to see anchor games.")
+                .font(.montserrat(size: 14))
+                .multilineTextAlignment(.center)
+                .foregroundColor(.white.opacity(0.8))
+        }
+        .padding()
+        .frame(maxHeight: .infinity)
+        .padding(.bottom, 100)
+    }
+}
+
+extension DateFormatter {
+    static let shortDateTime: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .short
+        return formatter
+    }()
+}
 
 #Preview {
-    ContentView().environment(\.managedObjectContext, PersistenceController.preview.container.viewContext)
+    ContentView()
 }
